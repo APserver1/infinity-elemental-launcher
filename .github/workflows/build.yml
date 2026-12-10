@@ -58,7 +58,7 @@ jobs:
           releaseBody: Descarga el instalador de tu sistema (Windows .exe, Linux .AppImage o .deb).
           releaseDraft: true
           # Sube latest.json, que es lo que consultan los launchers instalados.
-          uploadUpdaterJson: true
+          includeUpdaterJson: true
 
       - name: Guardar instaladores como artefacto
         uses: actions/upload-artifact@v4
