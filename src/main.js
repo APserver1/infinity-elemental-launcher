@@ -13,6 +13,7 @@ const state = {
   latest: null,
   offline: false,
   busy: false,
+  running: false,
 };
 
 /* ---------------------------------------------------------------------------
@@ -223,10 +224,14 @@ function updatePlayButton() {
   const btn = $("play-btn");
   const { installed, latest, offline, busy } = state;
   const platform = state.info?.platform || "";
-  btn.classList.remove("update");
-  btn.disabled = busy;
+  btn.classList.remove("update", "running");
+  btn.disabled = busy || state.running;
 
-  if (busy) {
+  if (state.running) {
+    $("play-label").textContent = "EN JUEGO";
+    $("play-sub").textContent = installed ? `${installed.version} · ${platform}` : "";
+    btn.classList.add("running");
+  } else if (busy) {
     $("play-label").textContent = "INSTALANDO";
     $("play-sub").textContent = latest ? `${latest.release.version} · ${platform}` : "";
   } else if (!installed && !latest) {
@@ -322,6 +327,8 @@ async function installAndPlay() {
 async function play() {
   try {
     await invoke("launch_game");
+    state.running = true;
+    updatePlayButton();
     setStatus(`Infinity Elemental ${state.installed?.version ?? ""} se está iniciando…`);
     setTimeout(() => appWindow.minimize(), 1200);
   } catch (err) {
@@ -330,7 +337,7 @@ async function play() {
 }
 
 function onPlayClick() {
-  if (state.busy) return;
+  if (state.busy || state.running) return;
   const { installed, latest } = state;
   if (!installed || (latest && latest.release.version !== installed.version)) installAndPlay();
   else play();
@@ -343,7 +350,76 @@ function onPlayClick() {
 async function enterHome() {
   renderUser();
   showView("home");
+  state.running = await invoke("game_running").catch(() => false);
   await refreshVersions();
+  sendPendingReports();
+}
+
+/* ---------------------------------------------------------------------------
+   Cierres inesperados del juego
+--------------------------------------------------------------------------- */
+
+let crashReportId = null;
+
+const crashTexts = {
+  sending: "Estamos enviando los datos de lo ocurrido al equipo de desarrollo…",
+  sent: "Enviamos los datos al equipo de desarrollo para que no vuelva a suceder. <strong>¡Gracias por tu paciencia!</strong>",
+  queued: "Ahora mismo no se pudo enviar el informe. Lo guardamos y se enviará automáticamente la próxima vez que abras el launcher.",
+  dropped: "No se pudo enviar el informe al equipo de desarrollo.",
+};
+
+function onGameCrashed(ev) {
+  state.running = false;
+  updatePlayButton();
+  const modal = $("crash-modal");
+  if (modal.hidden) {
+    $("crash-comment").value = "";
+    $("crash-error").textContent = "";
+    $("crash-send-comment").disabled = false;
+    $("crash-send-comment").textContent = "Enviar comentario";
+  }
+  modal.hidden = false;
+  // Los textos son fijos (no vienen del servidor), así que innerHTML es seguro aquí.
+  $("crash-text").innerHTML = crashTexts[ev.status] || crashTexts.sending;
+  $("crash-summary").textContent = [ev.exit_info && `Salida: ${ev.exit_info}`, ev.summary, ev.message]
+    .filter(Boolean).join("\n");
+  crashReportId = ev.status === "sent" ? ev.report_id : null;
+  const canComment = Boolean(crashReportId);
+  $("crash-comment-field").hidden = !canComment;
+  $("crash-send-comment").hidden = !canComment;
+}
+
+async function sendCrashComment() {
+  const comment = $("crash-comment").value.trim();
+  if (!crashReportId || !comment) return;
+  const btn = $("crash-send-comment");
+  btn.disabled = true;
+  btn.textContent = "Enviando…";
+  $("crash-error").textContent = "";
+  try {
+    await invoke("send_crash_comment", { id: crashReportId, comment });
+    btn.textContent = "¡Enviado!";
+    $("crash-comment").disabled = true;
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "Enviar comentario";
+    $("crash-error").textContent = cleanError(err);
+  }
+}
+
+function closeCrashModal() {
+  $("crash-modal").hidden = true;
+  $("crash-comment").disabled = false;
+}
+
+async function sendPendingReports() {
+  if (state.offline) return;
+  const r = await invoke("process_pending_reports").catch(() => null);
+  if (r?.sent) {
+    setStatus(r.sent === 1
+      ? "Se envió al equipo de desarrollo un informe de un cierre inesperado anterior."
+      : `Se enviaron ${r.sent} informes de cierres inesperados anteriores.`);
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -412,6 +488,18 @@ async function boot() {
 }
 
 listen("install-progress", (e) => onProgress(e.payload));
+listen("game-crashed", (e) => onGameCrashed(e.payload));
+listen("game-exited", () => {
+  state.running = false;
+  setStatus("");
+  updatePlayButton();
+});
+$("crash-close").addEventListener("click", closeCrashModal);
+$("crash-send-comment").addEventListener("click", sendCrashComment);
+$("crash-replay").addEventListener("click", () => {
+  closeCrashModal();
+  onPlayClick();
+});
 
 $("win-min").addEventListener("click", () => appWindow.minimize());
 $("win-close").addEventListener("click", () => appWindow.close());

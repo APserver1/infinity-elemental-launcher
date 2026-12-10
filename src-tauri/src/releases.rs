@@ -25,7 +25,10 @@ pub struct Asset {
     pub release_id: String,
     pub name: String,
     pub platform: String,
-    pub url: String,
+    /// La URL no se lee de la tabla: se pide con `download_url` (RPC
+    /// `ie_register_download`), que además cuenta la descarga.
+    #[serde(default)]
+    pub url: Option<String>,
     pub size: i64,
     /// Opcional: si algún día se añade la columna `sha256` a
     /// `ie_release_assets`, el launcher la verificará automáticamente.
@@ -59,7 +62,7 @@ pub async fn latest(http: &Client, token: &str) -> Result<Option<Latest>, ApiErr
     }
     let ids = releases.iter().map(|r| r.id.as_str()).collect::<Vec<_>>().join(",");
     let path = format!(
-        "/api/database/records/ie_release_assets?release_id=in.({ids})&platform=eq.{}",
+        "/api/database/records/ie_release_assets?release_id=in.({ids})&platform=eq.{}&select=id,release_id,name,platform,size",
         platform()
     );
     let assets: Vec<Asset> = serde_json::from_value(api::request(http, Method::GET, &path, Some(token), None).await?)
@@ -67,12 +70,26 @@ pub async fn latest(http: &Client, token: &str) -> Result<Option<Latest>, ApiErr
     for release in releases {
         if let Some(asset) = assets
             .iter()
-            .find(|a| a.release_id == release.id && is_supported_archive(&a.name) && is_trusted_url(&a.url))
+            .find(|a| a.release_id == release.id && is_supported_archive(&a.name))
         {
             return Ok(Some(Latest { release, asset: asset.clone() }));
         }
     }
     Ok(None)
+}
+
+/// Pide la URL de descarga al servidor y registra la descarga en el contador.
+pub async fn download_url(http: &Client, token: &str, asset_id: &str) -> Result<String, ApiError> {
+    let body = serde_json::json!({ "asset_id": asset_id });
+    let v = api::request(http, Method::POST, "/api/database/rpc/ie_register_download", Some(token), Some(&body)).await?;
+    let url = v
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError::Server("El servidor no devolvió la dirección de descarga.".into()))?;
+    if !is_trusted_url(&url) {
+        return Err(ApiError::Server("Dirección de descarga no permitida.".into()));
+    }
+    Ok(url)
 }
 
 pub fn is_supported_archive(name: &str) -> bool {

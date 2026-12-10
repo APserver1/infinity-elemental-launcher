@@ -79,12 +79,13 @@ pub async fn download(
     app: &AppHandle,
     http: &reqwest::Client,
     asset: &Asset,
+    url: &str,
     dest: &Path,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
     let part = dest.with_extension("part");
     let resp = http
-        .get(&asset.url)
+        .get(url)
         .send()
         .await
         .and_then(|r| r.error_for_status())

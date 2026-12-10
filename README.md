@@ -83,6 +83,33 @@ Los binarios quedan en `src-tauri/target/release/bundle/`.
 > Nota: `src-tauri/target/` ocupa varios GB. Conviene excluirlo de la
 > sincronización de Nextcloud o compilar con `CARGO_TARGET_DIR` fuera de la carpeta.
 
+## Apodo y crash reports
+
+Al pulsar **Jugar**, el launcher abre el juego así:
+
+```
+InfinityElemental -- --launcher-session-dir=<carpeta> --launcher-version=X --nickname=<apodo>
+```
+
+- `--nickname` es el apodo de `ie_profiles` (o el nombre visible si no hay apodo).
+  En el juego lo lee `LaunchOptions.nickname()`. `MultiplayerManager` lo usa como
+  nombre de jugador y el menú bloquea el campo de nombre.
+- La salida completa del motor se guarda en `sessions/<id>/output.log`. Si hay un
+  crash nativo, Godot escribe ahí la traza C++ y GDScript.
+- `CrashReporter.gd` escribe `crash_session.txt` y `context.json` en esa carpeta.
+  En un cierre normal borra `crash_session.txt`.
+- Si el juego termina con error o deja `crash_session.txt`, el launcher se muestra,
+  avisa al jugador y envía el informe a `ie_crash_reports`. El jugador puede añadir
+  un comentario. Si no hay conexión, el informe queda en `report.json` y se envía la
+  próxima vez que se abra el launcher.
+- Si el launcher estaba cerrado cuando el juego se cerró mal, el informe se envía
+  igualmente al volver a abrirlo (tipo `unclean_exit`).
+
+La tabla y sus permisos están en `backend/009_crash_reports.sql`, en el repositorio de la web.
+
+Para probar un crash: `IE_LAUNCHER_TEST_CRASH=1 cargo tauri dev` y pulsa Jugar.
+El juego se cerrará a los pocos segundos con `OS.crash()`.
+
 ## Actualizaciones del launcher
 
 El launcher se actualiza solo con `tauri-plugin-updater`:
