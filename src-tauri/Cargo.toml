@@ -1,6 +1,6 @@
 [package]
 name = "infinity-elemental-launcher"
-version = "0.1.0"
+version = "0.2.0"
 description = "Launcher de Infinity Elemental"
 authors = ["AP Game Studios"]
 edition = "2021"
