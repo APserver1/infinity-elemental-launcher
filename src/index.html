@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Infinity Elemental Launcher</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+  <div class="tint" aria-hidden="true"></div>
+  <canvas class="pixels" aria-hidden="true"></canvas>
+
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="titlebar-brand" data-tauri-drag-region>
+      <img src="assets/icono.png" alt="" data-tauri-drag-region>
+      <span data-tauri-drag-region>Infinity Elemental</span>
+    </div>
+    <div class="titlebar-buttons">
+      <button class="win-btn" id="win-min" title="Minimizar" aria-label="Minimizar">
+        <svg viewBox="0 0 12 12"><rect x="1" y="5" width="10" height="2"/></svg>
+      </button>
+      <button class="win-btn close" id="win-close" title="Cerrar" aria-label="Cerrar">
+        <svg viewBox="0 0 12 12"><path d="M1 3l2-2 3 3 3-3 2 2-3 3 3 3-2 2-3-3-3 3-2-2 3-3z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Cargando -->
+    <section class="view" id="view-loading">
+      <div class="loader"><span></span><span></span><span></span></div>
+    </section>
+
+    <!-- Inicio de sesión -->
+    <section class="view" id="view-login" hidden>
+      <div class="login-wrap">
+        <img class="logo" src="assets/titulo.png" alt="Infinity Elemental">
+        <form class="panel surface login-panel" id="login-form" autocomplete="on" novalidate>
+          <h1>Iniciar sesión</h1>
+          <p class="muted">Usa la misma cuenta que en la web oficial.</p>
+          <label class="field">
+            <span>Correo electrónico</span>
+            <input type="email" id="login-email" autocomplete="username" placeholder="tucorreo@ejemplo.com" required>
+          </label>
+          <label class="field">
+            <span>Contraseña</span>
+            <input type="password" id="login-password" autocomplete="current-password" placeholder="••••••••" required>
+          </label>
+          <p class="error" id="login-error" role="alert"></p>
+          <button class="btn primary" type="submit" id="login-submit">Entrar</button>
+          <p class="hint">¿No tienes cuenta? <a href="#" id="signup-link">Regístrate en la web</a></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- Principal -->
+    <section class="view" id="view-home" hidden>
+      <div class="home-left">
+        <img class="logo" src="assets/titulo.png" alt="Infinity Elemental">
+
+        <div class="account panel surface">
+          <div class="avatar" id="avatar" aria-hidden="true"></div>
+          <div class="account-text">
+            <span class="account-name" id="account-name"></span>
+            <span class="account-mail" id="account-mail"></span>
+          </div>
+          <button class="btn small" id="logout-btn">Salir</button>
+        </div>
+
+        <button class="btn primary play" id="play-btn" disabled>
+          <span class="play-label" id="play-label">JUGAR</span>
+          <span class="play-sub" id="play-sub"></span>
+        </button>
+
+        <div class="progress" id="progress" hidden>
+          <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+          <div class="progress-row">
+            <span id="progress-text"></span>
+            <button class="link-btn" id="cancel-btn">Cancelar</button>
+          </div>
+        </div>
+
+        <p class="status" id="status" role="status"></p>
+
+        <div class="home-actions">
+          <button class="btn" id="folder-btn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h8l2 3h10v13H2z"/></svg>
+            Carpeta del juego
+          </button>
+          <button class="btn" id="web-btn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2h2v4h-2zM4 6h16v14H4zm2 2v10h12V8zm2 2h8v2H8zm0 4h5v2H8z"/></svg>
+            Sitio web
+          </button>
+        </div>
+      </div>
+
+      <aside class="notes panel surface">
+        <div class="notes-head">
+          <span class="tag" id="notes-tag">Novedades</span>
+          <h2 id="notes-title"></h2>
+          <p class="muted" id="notes-meta"></p>
+        </div>
+        <div class="notes-body" id="notes-body"></div>
+      </aside>
+    </section>
+  </main>
+
+  <div class="launcher-update panel surface" id="launcher-update" role="status" hidden>
+    <div class="lu-text">
+      <strong id="lu-title"></strong>
+      <span class="muted" id="lu-sub"></span>
+    </div>
+    <button class="btn small primary" id="lu-btn">Actualizar</button>
+    <button class="lu-close" id="lu-dismiss" title="Más tarde" aria-label="Más tarde">
+      <svg viewBox="0 0 12 12"><path d="M1 3l2-2 3 3 3-3 2 2-3 3 3 3-2 2-3-3-3 3-2-2 3-3z"/></svg>
+    </button>
+  </div>
+
+  <footer class="footer">
+    <span id="footer-installed"></span>
+    <span id="footer-launcher"></span>
+  </footer>
+</body>
+</html>

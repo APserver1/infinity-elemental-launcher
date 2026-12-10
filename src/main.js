@@ -1,0 +1,451 @@
+"use strict";
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const appWindow = window.__TAURI__.window.getCurrentWindow();
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  info: null,
+  user: null,
+  installed: null,
+  latest: null,
+  offline: false,
+  busy: false,
+};
+
+/* ---------------------------------------------------------------------------
+   Estética: ruido de pixeles de MenuSurface.gd y backdrop del menú.
+--------------------------------------------------------------------------- */
+
+function mulberry32(seed) {
+  return () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Mosaico con cuadros de 7–14 px alineados a 4 px, como MenuSurface._draw(). */
+function noiseTile(areaPerPixel, alpha) {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  const rand = mulberry32(8149);
+  ctx.fillStyle = `rgba(138, 179, 194, ${alpha})`;
+  const count = Math.round((size * size) / areaPerPixel);
+  for (let i = 0; i < count; i++) {
+    const s = 7 + Math.floor(rand() * 8);
+    const x = Math.floor((rand() * size) / 4) * 4;
+    const y = Math.floor((rand() * size) / 4) * 4;
+    ctx.fillRect(x, y, s, s);
+  }
+  return `url(${canvas.toDataURL()})`;
+}
+
+function applySurfaceNoise() {
+  const root = document.documentElement.style;
+  root.setProperty("--noise-button", noiseTile(3000, 0.035));
+  root.setProperty("--noise-panel", noiseTile(7600, 0.018));
+}
+
+/** Pixeles dispersos de menu_backdrop.gdshader, más densos a la izquierda. */
+function drawBackdropPixels() {
+  const canvas = document.querySelector(".pixels");
+  const w = window.innerWidth, h = window.innerHeight;
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  const cell = 20;
+  const home = !document.body.classList.contains("login");
+  for (let cy = 0; cy < Math.ceil(h / cell); cy++) {
+    for (let cx = 0; cx < Math.ceil(w / cell); cx++) {
+      const hash = (Math.sin(cx * 127.1 + cy * 311.7) * 43758.5453) % 1;
+      if (Math.abs(hash) < 0.965) continue;
+      const u = (cx * cell) / w;
+      const left = 1 - Math.min(1, Math.max(0, (u - 0.12) / 0.52));
+      const a = home ? 0.05 + left * 0.07 : 0.04;
+      ctx.fillStyle = `rgba(110, 170, 205, ${a})`;
+      ctx.fillRect(cx * cell, cy * cell, cell, cell);
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Vistas
+--------------------------------------------------------------------------- */
+
+function showView(name) {
+  for (const v of ["loading", "login", "home"]) $(`view-${v}`).hidden = v !== name;
+  document.body.classList.toggle("login", name === "login");
+  drawBackdropPixels();
+}
+
+function setStatus(text, isError = false) {
+  const el = $("status");
+  el.textContent = text || "";
+  el.classList.toggle("error", isError);
+}
+
+function formatBytes(n) {
+  if (!n) return "0 MB";
+  const mb = n / (1024 * 1024);
+  return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+}
+
+function formatDate(iso) {
+  if (!iso) return "";
+  try {
+    return new Intl.DateTimeFormat("es", { day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
+  } catch { return ""; }
+}
+
+function isAuthError(err) {
+  return String(err).startsWith("AUTH:");
+}
+function cleanError(err) {
+  return String(err).replace(/^AUTH:/, "");
+}
+
+/* ---------------------------------------------------------------------------
+   Cuenta
+--------------------------------------------------------------------------- */
+
+function renderUser() {
+  const u = state.user;
+  const name = u?.display_name || u?.nickname || (u?.email ? u.email.split("@")[0] : "Jugador");
+  $("account-name").textContent = name;
+  $("account-mail").textContent = state.offline ? "Sin conexión · modo local" : (u?.email || "");
+  const avatar = $("avatar");
+  const trusted = u?.avatar_url && u.avatar_url.startsWith("https://insforge.cineasta.org/");
+  avatar.style.backgroundImage = trusted ? `url("${encodeURI(u.avatar_url)}")` : "";
+  avatar.textContent = trusted ? "" : name.charAt(0).toUpperCase();
+}
+
+async function login(event) {
+  event.preventDefault();
+  const email = $("login-email").value;
+  const password = $("login-password").value;
+  const submit = $("login-submit");
+  $("login-error").textContent = "";
+  submit.disabled = true;
+  submit.textContent = "Entrando…";
+  try {
+    state.user = await invoke("auth_login", { email, password });
+    state.offline = false;
+    $("login-password").value = "";
+    await enterHome();
+  } catch (err) {
+    $("login-error").textContent = cleanError(err);
+  } finally {
+    submit.disabled = false;
+    submit.textContent = "Entrar";
+  }
+}
+
+async function logout() {
+  if (state.busy) return;
+  await invoke("auth_logout").catch(() => {});
+  state.user = null;
+  state.latest = null;
+  showView("login");
+  $("login-email").focus();
+}
+
+/* ---------------------------------------------------------------------------
+   Versiones
+--------------------------------------------------------------------------- */
+
+/** Convierte el registro de cambios (texto plano) en nodos DOM, sin innerHTML. */
+function renderNotes(release) {
+  const body = $("notes-body");
+  body.replaceChildren();
+  if (!release) {
+    $("notes-title").textContent = state.offline ? "Sin conexión" : "Sin versiones";
+    $("notes-meta").textContent = state.offline
+      ? "Conéctate a internet para ver las novedades."
+      : "Todavía no hay versiones publicadas para tu sistema.";
+    return;
+  }
+  $("notes-tag").textContent = `Versión ${release.version}`;
+  $("notes-title").textContent = release.title;
+  $("notes-meta").textContent = formatDate(release.published_at);
+
+  if (release.cover_url && release.cover_url.startsWith("https://insforge.cineasta.org/")) {
+    const img = document.createElement("img");
+    img.className = "cover";
+    img.alt = "";
+    img.src = release.cover_url;
+    img.onerror = () => img.remove();
+    body.append(img);
+  }
+  if (release.summary) {
+    const p = document.createElement("p");
+    p.className = "summary";
+    p.textContent = release.summary;
+    body.append(p);
+  }
+
+  const lines = (release.content || "").split(/\r?\n/).map((l) => l.trim());
+  let list = null;
+  lines.forEach((line, i) => {
+    if (!line || /^INFINITY ELEMENTAL$/i.test(line) || /^REGISTRO DE CAMBIOS/i.test(line)) {
+      list = null;
+      return;
+    }
+    if (/^[-•*]\s+/.test(line)) {
+      if (!list) { list = document.createElement("ul"); body.append(list); }
+      const li = document.createElement("li");
+      li.textContent = line.replace(/^[-•*]\s+/, "");
+      list.append(li);
+      return;
+    }
+    list = null;
+    const letters = line.replace(/[^A-Za-zÁÉÍÓÚÑÜáéíóúñü]/g, "");
+    const next = lines.slice(i + 1).find((l) => l) || "";
+    let el;
+    if (letters.length > 2 && letters === letters.toUpperCase()) {
+      el = document.createElement("h3");
+    } else if (line.length < 60 && !/[.:]$/.test(line) && /^[-•*]\s+/.test(next)) {
+      el = document.createElement("h4");
+    } else {
+      el = document.createElement("p");
+    }
+    el.textContent = line;
+    body.append(el);
+  });
+  body.scrollTop = 0;
+}
+
+function updatePlayButton() {
+  const btn = $("play-btn");
+  const { installed, latest, offline, busy } = state;
+  const platform = state.info?.platform || "";
+  btn.classList.remove("update");
+  btn.disabled = busy;
+
+  if (busy) {
+    $("play-label").textContent = "INSTALANDO";
+    $("play-sub").textContent = latest ? `${latest.release.version} · ${platform}` : "";
+  } else if (!installed && !latest) {
+    $("play-label").textContent = "JUGAR";
+    $("play-sub").textContent = offline ? "Necesitas conexión para instalar" : "No disponible para tu sistema";
+    btn.disabled = true;
+  } else if (!installed) {
+    $("play-label").textContent = "INSTALAR";
+    $("play-sub").textContent = `${latest.release.version} · ${formatBytes(latest.asset.size)}`;
+    btn.classList.add("update");
+  } else if (latest && latest.release.version !== installed.version) {
+    $("play-label").textContent = "ACTUALIZAR";
+    $("play-sub").textContent = `${installed.version} → ${latest.release.version} · ${formatBytes(latest.asset.size)}`;
+    btn.classList.add("update");
+  } else {
+    $("play-label").textContent = "JUGAR";
+    $("play-sub").textContent = `${installed.version} · ${platform}`;
+  }
+
+  $("footer-installed").textContent = installed
+    ? `Instalada: ${installed.version} · ${platform}`
+    : `Sin instalar · ${platform}`;
+}
+
+async function refreshVersions() {
+  state.installed = await invoke("get_installed").catch(() => null);
+  if (!state.offline) {
+    try {
+      state.latest = await invoke("fetch_latest");
+      setStatus("");
+    } catch (err) {
+      if (isAuthError(err)) return sessionExpired();
+      state.latest = null;
+      setStatus(cleanError(err), true);
+    }
+  }
+  renderNotes(state.latest?.release || null);
+  updatePlayButton();
+}
+
+function sessionExpired() {
+  state.user = null;
+  showView("login");
+  $("login-error").textContent = "Tu sesión ha caducado. Inicia sesión de nuevo.";
+}
+
+/* ---------------------------------------------------------------------------
+   Instalar / jugar
+--------------------------------------------------------------------------- */
+
+const stageText = {
+  download: "Descargando",
+  verify: "Verificando archivo",
+  extract: "Descomprimiendo",
+  done: "Listo",
+};
+
+function onProgress({ stage, done, total }) {
+  const box = $("progress");
+  const fill = $("progress-fill");
+  box.hidden = false;
+  const known = total > 0;
+  box.classList.toggle("indeterminate", !known || stage === "verify");
+  const pct = known ? Math.min(100, (done / total) * 100) : 0;
+  fill.style.width = `${pct}%`;
+  $("cancel-btn").hidden = stage !== "download";
+  let text = stageText[stage] || "";
+  if (stage === "download" && known) text += ` · ${formatBytes(done)} de ${formatBytes(total)} (${pct.toFixed(0)}%)`;
+  else if (stage === "extract" && known) text += ` · ${pct.toFixed(0)}%`;
+  $("progress-text").textContent = text;
+}
+
+async function installAndPlay() {
+  state.busy = true;
+  updatePlayButton();
+  setStatus("");
+  onProgress({ stage: "download", done: 0, total: state.latest?.asset.size || 0 });
+  try {
+    state.installed = await invoke("install_latest");
+    $("progress").hidden = true;
+    state.busy = false;
+    updatePlayButton();
+    await play();
+  } catch (err) {
+    $("progress").hidden = true;
+    state.busy = false;
+    if (isAuthError(err)) return sessionExpired();
+    setStatus(cleanError(err), true);
+    updatePlayButton();
+  }
+}
+
+async function play() {
+  try {
+    await invoke("launch_game");
+    setStatus(`Infinity Elemental ${state.installed?.version ?? ""} se está iniciando…`);
+    setTimeout(() => appWindow.minimize(), 1200);
+  } catch (err) {
+    setStatus(cleanError(err), true);
+  }
+}
+
+function onPlayClick() {
+  if (state.busy) return;
+  const { installed, latest } = state;
+  if (!installed || (latest && latest.release.version !== installed.version)) installAndPlay();
+  else play();
+}
+
+/* ---------------------------------------------------------------------------
+   Arranque
+--------------------------------------------------------------------------- */
+
+async function enterHome() {
+  renderUser();
+  showView("home");
+  await refreshVersions();
+}
+
+/* ---------------------------------------------------------------------------
+   Actualizaciones del launcher
+--------------------------------------------------------------------------- */
+
+let launcherUpdate = null;
+
+async function checkLauncherUpdate() {
+  launcherUpdate = await invoke("check_launcher_update").catch(() => null);
+  if (!launcherUpdate) return;
+  $("lu-title").textContent = `Launcher ${launcherUpdate.version} disponible`;
+  $("lu-sub").textContent = launcherUpdate.manual
+    ? "Descárgalo desde la página del launcher."
+    : `Tienes la ${launcherUpdate.current}. Se reiniciará al terminar.`;
+  $("lu-btn").textContent = launcherUpdate.manual ? "Descargar" : "Actualizar";
+  $("launcher-update").hidden = false;
+}
+
+async function installLauncherUpdate() {
+  if (!launcherUpdate) return;
+  if (launcherUpdate.manual) return invoke("open_launcher_releases");
+  if (state.busy) {
+    $("lu-sub").textContent = "Espera a que termine la descarga del juego.";
+    return;
+  }
+  $("lu-btn").disabled = true;
+  $("lu-dismiss").hidden = true;
+  $("lu-sub").textContent = "Descargando…";
+  try {
+    await invoke("install_launcher_update"); // reinicia el launcher al terminar
+  } catch (err) {
+    $("lu-sub").textContent = cleanError(err);
+    $("lu-btn").disabled = false;
+    $("lu-dismiss").hidden = false;
+  }
+}
+
+listen("launcher-update-progress", ({ payload }) => {
+  if (payload.total > 0) {
+    $("lu-sub").textContent = `Descargando… ${Math.min(100, (payload.done / payload.total) * 100).toFixed(0)}%`;
+  }
+});
+
+async function boot() {
+  applySurfaceNoise();
+  showView("loading");
+  state.info = await invoke("app_info");
+  $("footer-launcher").textContent = `Launcher v${state.info.launcher_version}`;
+  checkLauncherUpdate();
+
+  const result = await invoke("auth_restore").catch(() => ({ status: "anonymous" }));
+  if (result.status === "ok") {
+    state.user = result.user;
+    state.offline = false;
+    await enterHome();
+  } else if (result.status === "offline") {
+    state.user = null;
+    state.offline = true;
+    await enterHome();
+    setStatus("Sin conexión: puedes jugar la versión instalada.");
+  } else {
+    showView("login");
+    $("login-email").focus();
+  }
+}
+
+listen("install-progress", (e) => onProgress(e.payload));
+
+$("win-min").addEventListener("click", () => appWindow.minimize());
+$("win-close").addEventListener("click", () => appWindow.close());
+document.querySelector(".titlebar").addEventListener("dblclick", (e) => {
+  if (!e.target.closest(".titlebar-buttons")) appWindow.toggleMaximize();
+});
+
+$("login-form").addEventListener("submit", login);
+$("signup-link").addEventListener("click", (e) => { e.preventDefault(); invoke("open_website", { path: "" }); });
+$("logout-btn").addEventListener("click", logout);
+$("play-btn").addEventListener("click", onPlayClick);
+$("cancel-btn").addEventListener("click", () => invoke("cancel_install"));
+$("folder-btn").addEventListener("click", () => invoke("open_game_folder").catch((e) => setStatus(cleanError(e), true)));
+$("lu-btn").addEventListener("click", installLauncherUpdate);
+$("lu-dismiss").addEventListener("click", () => { $("launcher-update").hidden = true; });
+$("web-btn").addEventListener("click", () => invoke("open_website", { path: "" }));
+
+// Vuelve a comprobar actualizaciones al recuperar el foco (máx. una vez por minuto).
+let lastCheck = Date.now();
+window.addEventListener("focus", () => {
+  if (state.user && !state.busy && !state.offline && Date.now() - lastCheck > 60_000) {
+    lastCheck = Date.now();
+    refreshVersions();
+  }
+});
+
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(drawBackdropPixels, 120);
+});
+
+document.addEventListener("contextmenu", (e) => {
+  if (!e.target.closest("input, .notes-body")) e.preventDefault();
+});
+
+boot();
