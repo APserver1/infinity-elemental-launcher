@@ -61,7 +61,7 @@ pub struct Launched {
 }
 
 /// Arranca el juego con el apodo de la cuenta y la carpeta de sesión.
-pub fn launch(root: &Path, exe: &Path, nickname: &str) -> Result<Launched, String> {
+pub fn launch(root: &Path, exe: &Path, nickname: &str, skin: Option<&Path>) -> Result<Launched, String> {
     let started = now_ms();
     let dir = sessions_dir(root).join(started.to_string());
     fs::create_dir_all(&dir).map_err(|e| format!("No se pudo preparar la sesión: {e}"))?;
@@ -77,6 +77,10 @@ pub fn launch(root: &Path, exe: &Path, nickname: &str) -> Result<Launched, Strin
         .stderr(Stdio::from(err));
     if !nickname.trim().is_empty() {
         cmd.arg(format!("--nickname={}", nickname.trim()));
+    }
+    // Skin de la cuenta (copia local de skins::cache_path).
+    if let Some(skin) = skin {
+        cmd.arg(format!("--skin={}", skin.display()));
     }
     if std::env::var_os("IE_LAUNCHER_TEST_CRASH").is_some() {
         cmd.arg("--launcher-test-crash");
@@ -380,7 +384,7 @@ mod tests {
     fn launch_crash_and_build_report() {
         let exe = PathBuf::from(std::env::var("IE_TEST_GAME_EXE").expect("IE_TEST_GAME_EXE"));
         let root = PathBuf::from(std::env::var("IE_TEST_ROOT").expect("IE_TEST_ROOT"));
-        let mut launched = launch(&root, &exe, "Explorador Prueba").expect("launch");
+        let mut launched = launch(&root, &exe, "Explorador Prueba", None).expect("launch");
         let status = launched.child.wait().ok();
         assert!(crashed(status.as_ref(), &launched.dir), "debería detectarse el crash");
         let report = build_report(&launched.dir, "crash", describe_exit(status.as_ref()), "dev");

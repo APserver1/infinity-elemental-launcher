@@ -110,6 +110,36 @@ La tabla y sus permisos están en `backend/009_crash_reports.sql`, en el reposit
 Para probar un crash: `IE_LAUNCHER_TEST_CRASH=1 cargo tauri dev` y pulsa Jugar.
 El juego se cerrará a los pocos segundos con `OS.crash()`.
 
+## Ajustes y skin del jugador
+
+El botón **Ajustes** de la pantalla principal abre la sección **Jugador**: los
+datos de la cuenta y el editor de skins (pensado para añadir más secciones de
+ajustes en el futuro).
+
+- La skin es un PNG de 64x64 con la plantilla de
+  `res://textures/entidades/player_male.png`. Se guarda en la tabla
+  `ie_player_skins` (`backend/010_player_skins.sql`, en el repositorio de la
+  web), así que es la misma en la web y en el launcher.
+- Desde el editor se puede ver en 360°, pintar (lápiz, borrador que devuelve la
+  plantilla, cubeta, cuentagotas, también directamente sobre el modelo 3D),
+  cargar un PNG, descargarlo (a la carpeta Descargas) o volver a la
+  predeterminada.
+- Al pulsar **Jugar**, el launcher descarga la skin de la cuenta a `skin.png`
+  (carpeta de datos del launcher) y abre el juego con `--skin=<ruta>`. Sin
+  conexión usa la última copia. Al cerrar sesión se borra la copia.
+- El juego (`Player.gd`) la aplica al modelo del jugador y a las manos en
+  primera persona. Si no es un PNG de 64x64, usa la predeterminada.
+
+El editor es `src/skin/skin-studio.js` y la malla del jugador para el visor es
+`src/skin/skin-model.js`. Ambos archivos son idénticos en la web
+(`src/skin/`). Si cambia el modelo del jugador, regenera la malla para los dos
+proyectos con:
+
+```bash
+Godot --headless --path . res://tools/export_skin_preview_mesh.tscn -- \
+  "--out=<launcher>/src/skin/skin-model.js,<web>/src/skin/skin-model.js"
+```
+
 ## Actualizaciones del launcher
 
 El launcher se actualiza solo con `tauri-plugin-updater`:

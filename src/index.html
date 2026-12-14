@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Infinity Elemental Launcher</title>
   <link rel="stylesheet" href="styles.css">
+  <script src="skin/skin-model.js" defer></script>
+  <script src="skin/skin-studio.js" defer></script>
   <script src="main.js" defer></script>
 </head>
 <body>
@@ -89,6 +91,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h8l2 3h10v13H2z"/></svg>
             Carpeta del juego
           </button>
+          <button class="btn" id="settings-btn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.6 1.9.8 2.3-1.4 2.8 2.8-1.4 2.3.8 1.9L22 10v4l-2.6.6-.8 1.9 1.4 2.3-2.8 2.8-2.3-1.4-1.9.8L14 22h-4l-.6-2.6-1.9-.8-2.3 1.4-2.8-2.8 1.4-2.3-.8-1.9L2 14v-4l2.6-.6.8-1.9-1.4-2.3 2.8-2.8 2.3 1.4 1.9-.8zm2 6a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>
+            Ajustes
+          </button>
           <button class="btn" id="web-btn">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2h2v4h-2zM4 6h16v14H4zm2 2v10h12V8zm2 2h8v2H8zm0 4h5v2H8z"/></svg>
             Sitio web
@@ -104,6 +110,40 @@
         </div>
         <div class="notes-body" id="notes-body"></div>
       </aside>
+    </section>
+
+    <!-- Ajustes -->
+    <section class="view" id="view-settings" hidden>
+      <nav class="settings-nav panel surface" aria-label="Ajustes">
+        <button class="btn small settings-back" id="settings-back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>
+          Volver
+        </button>
+        <h1>Ajustes</h1>
+        <button class="settings-tab active" data-section="player" aria-current="page">Jugador</button>
+      </nav>
+      <div class="settings-body panel surface" id="settings-player">
+        <div class="settings-account">
+          <div class="avatar" id="settings-avatar" aria-hidden="true"></div>
+          <div class="account-text">
+            <span class="account-name" id="settings-name"></span>
+            <span class="account-mail" id="settings-nick"></span>
+            <span class="account-mail" id="settings-mail"></span>
+          </div>
+        </div>
+        <div class="settings-section-head">
+          <div>
+            <h2>Skin</h2>
+            <p class="muted">Se guarda en tu cuenta y se usa en el modelo del jugador y en las manos al iniciar el juego.</p>
+          </div>
+          <div class="settings-skin-actions">
+            <button class="btn small" id="skin-default">Usar la predeterminada</button>
+            <button class="btn small primary" id="skin-save" disabled>Guardar en mi cuenta</button>
+          </div>
+        </div>
+        <p class="status" id="skin-status" role="status"></p>
+        <div id="skin-studio"></div>
+      </div>
     </section>
   </main>
 

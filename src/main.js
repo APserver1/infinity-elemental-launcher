@@ -79,7 +79,7 @@ function drawBackdropPixels() {
 --------------------------------------------------------------------------- */
 
 function showView(name) {
-  for (const v of ["loading", "login", "home"]) $(`view-${v}`).hidden = v !== name;
+  for (const v of ["loading", "login", "home", "settings"]) $(`view-${v}`).hidden = v !== name;
   document.body.classList.toggle("login", name === "login");
   drawBackdropPixels();
 }
@@ -148,6 +148,8 @@ async function login(event) {
 
 async function logout() {
   if (state.busy) return;
+  skinStudio?.destroy();
+  skinStudio = null;
   await invoke("auth_logout").catch(() => {});
   state.user = null;
   state.latest = null;
@@ -326,6 +328,9 @@ async function installAndPlay() {
 
 async function play() {
   try {
+    // Actualiza la copia local de la skin por si cambió en la web. Sin conexión
+    // se usa la última guardada.
+    if (!state.offline) await invoke("get_skin").catch(() => null);
     await invoke("launch_game");
     state.running = true;
     updatePlayButton();
@@ -341,6 +346,131 @@ function onPlayClick() {
   const { installed, latest } = state;
   if (!installed || (latest && latest.release.version !== installed.version)) installAndPlay();
   else play();
+}
+
+/* ---------------------------------------------------------------------------
+   Ajustes -> Jugador (skin)
+--------------------------------------------------------------------------- */
+
+let skinStudio = null;
+let skinBusy = false;
+
+function setSkinStatus(text, isError = false) {
+  const el = $("skin-status");
+  el.textContent = text || "";
+  el.classList.toggle("error", isError);
+}
+
+function renderSettingsAccount() {
+  const u = state.user;
+  const name = u?.display_name || u?.nickname || (u?.email ? u.email.split("@")[0] : "Jugador");
+  $("settings-name").textContent = name;
+  $("settings-nick").textContent = u?.nickname ? `Apodo en el juego: ${u.nickname}` : "Sin apodo en el juego";
+  $("settings-mail").textContent = state.offline ? "Sin conexión · modo local" : (u?.email || "");
+  const avatar = $("settings-avatar");
+  const trusted = u?.avatar_url && u.avatar_url.startsWith("https://insforge.cineasta.org/");
+  avatar.style.backgroundImage = trusted ? `url("${encodeURI(u.avatar_url)}")` : "";
+  avatar.textContent = trusted ? "" : name.charAt(0).toUpperCase();
+}
+
+function updateSkinButtons() {
+  const dirty = skinStudio?.isDirty() ?? false;
+  $("skin-save").disabled = skinBusy || state.offline || !dirty;
+  $("skin-default").disabled = skinBusy || state.offline;
+}
+
+async function openSettings() {
+  if (state.busy) return;
+  renderSettingsAccount();
+  showView("settings");
+  if (!skinStudio) {
+    try {
+      skinStudio = new window.SkinStudio($("skin-studio"), {
+        templateUrl: "skin/plantilla.png",
+        downloadName: `skin_${state.user?.nickname || "jugador"}.png`,
+        onChange: updateSkinButtons,
+        onDownload: async (pngBase64, fileName) => {
+          try {
+            const path = await invoke("export_skin", { pngBase64, fileName });
+            setSkinStatus(`Skin descargada en ${path}`);
+          } catch (err) {
+            setSkinStatus(cleanError(err), true);
+          }
+        },
+      });
+      await skinStudio.ready;
+    } catch (err) {
+      setSkinStatus(`No se pudo abrir el editor de skins: ${err.message || err}`, true);
+      return;
+    }
+  }
+  updateSkinButtons();
+  if (state.offline) {
+    setSkinStatus("Sin conexión: puedes editar y descargar, pero no guardar en tu cuenta.", true);
+    return;
+  }
+  if (skinStudio.isDirty()) return;
+  setSkinStatus("Cargando tu skin…");
+  try {
+    const skin = await invoke("get_skin");
+    if (skin) {
+      await skinStudio.loadBase64(skin.png_base64);
+      setSkinStatus(skin.updated_at ? `Skin de tu cuenta · guardada el ${formatDate(skin.updated_at)}.` : "Skin de tu cuenta.");
+    } else {
+      skinStudio.resetToTemplate(false);
+      setSkinStatus("Usas la skin predeterminada. Edítala o carga un PNG de 64×64.");
+    }
+  } catch (err) {
+    if (isAuthError(err)) return sessionExpired();
+    setSkinStatus(cleanError(err), true);
+  }
+  updateSkinButtons();
+}
+
+function closeSettings() {
+  if (skinStudio?.isDirty() && !window.confirm("Tienes cambios en la skin sin guardar. ¿Salir de todas formas?")) return;
+  if (skinStudio?.isDirty()) {
+    // Se descartan: al volver se recarga la skin guardada.
+    skinStudio.markSaved();
+  }
+  showView("home");
+}
+
+async function saveSkin() {
+  if (!skinStudio || skinBusy) return;
+  skinBusy = true;
+  updateSkinButtons();
+  setSkinStatus("Guardando…");
+  try {
+    await invoke("save_skin", { pngBase64: skinStudio.toBase64() });
+    skinStudio.markSaved();
+    setSkinStatus("Skin guardada. Se usará la próxima vez que inicies el juego.");
+  } catch (err) {
+    if (isAuthError(err)) return sessionExpired();
+    setSkinStatus(cleanError(err), true);
+  } finally {
+    skinBusy = false;
+    updateSkinButtons();
+  }
+}
+
+async function useDefaultSkin() {
+  if (!skinStudio || skinBusy) return;
+  if (!window.confirm("Se borrará la skin de tu cuenta y volverás a la predeterminada. ¿Continuar?")) return;
+  skinBusy = true;
+  updateSkinButtons();
+  try {
+    await invoke("delete_skin");
+    skinStudio.resetToTemplate(false);
+    skinStudio.markSaved();
+    setSkinStatus("Volviste a la skin predeterminada.");
+  } catch (err) {
+    if (isAuthError(err)) return sessionExpired();
+    setSkinStatus(cleanError(err), true);
+  } finally {
+    skinBusy = false;
+    updateSkinButtons();
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -516,6 +646,10 @@ $("folder-btn").addEventListener("click", () => invoke("open_game_folder").catch
 $("lu-btn").addEventListener("click", installLauncherUpdate);
 $("lu-dismiss").addEventListener("click", () => { $("launcher-update").hidden = true; });
 $("web-btn").addEventListener("click", () => invoke("open_website", { path: "" }));
+$("settings-btn").addEventListener("click", openSettings);
+$("settings-back").addEventListener("click", closeSettings);
+$("skin-save").addEventListener("click", saveSkin);
+$("skin-default").addEventListener("click", useDefaultSkin);
 
 // Vuelve a comprobar actualizaciones al recuperar el foco (máx. una vez por minuto).
 let lastCheck = Date.now();
@@ -533,7 +667,7 @@ window.addEventListener("resize", () => {
 });
 
 document.addEventListener("contextmenu", (e) => {
-  if (!e.target.closest("input, .notes-body")) e.preventDefault();
+  if (!e.target.closest("input, .notes-body, .ss-root")) e.preventDefault();
 });
 
 boot();

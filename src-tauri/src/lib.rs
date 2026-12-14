@@ -5,6 +5,7 @@ mod crash;
 mod games;
 mod releases;
 mod self_update;
+mod skins;
 
 use api::ApiError;
 use auth::{Session, UserInfo};
@@ -188,9 +189,13 @@ fn nickname_for_game(app: &AppHandle, state: &AppState) -> String {
 }
 
 #[tauri::command]
-async fn auth_logout(state: State<'_, AppState>) -> CmdResult<()> {
+async fn auth_logout(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     if let Some(s) = current_session(&state) {
         auth::logout(&state.http, &s).await;
+    }
+    // La skin en caché es de esta cuenta: la siguiente no debe heredarla.
+    if let Ok(root) = data_root(&app) {
+        skins::clear_cache(&root);
     }
     auth::clear_refresh();
     set_session(&state, None);
@@ -302,7 +307,9 @@ fn launch_game(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     let installed = games::read_installed(&root).ok_or("El juego no está instalado.")?;
     let exe = games::games_dir(&root).join(&installed.executable);
     let nickname = nickname_for_game(&app, &state);
-    let launched = crash::launch(&root, &exe, &nickname)?;
+    let skin = skins::cache_path(&root);
+    let skin = skin.is_file().then_some(skin);
+    let launched = crash::launch(&root, &exe, &nickname, skin.as_deref())?;
     state.game_running.store(true, Ordering::SeqCst);
     let app2 = app.clone();
     let version = installed.version.clone();
@@ -442,6 +449,86 @@ async fn send_crash_comment(state: State<'_, AppState>, id: String, comment: Str
         .map_err(err_msg)
 }
 
+/* ---------------------------------------------------------------------------
+   Skin del jugador (Ajustes -> Jugador)
+--------------------------------------------------------------------------- */
+
+async fn session_or_renew(state: &AppState) -> Result<Session, ApiError> {
+    match current_session(state) {
+        Some(s) => Ok(s),
+        None => renew(state).await,
+    }
+}
+
+/// Lee la skin de la cuenta y actualiza la copia local que recibe el juego.
+#[tauri::command]
+async fn get_skin(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<skins::Skin>> {
+    let session = session_or_renew(&state).await.map_err(err_msg)?;
+    let skin = match skins::fetch(&state.http, &session).await {
+        Err(ApiError::Unauthorized(_)) => {
+            let s = renew(&state).await.map_err(err_msg)?;
+            skins::fetch(&state.http, &s).await
+        }
+        other => other,
+    }
+    .map_err(err_msg)?;
+    let root = data_root(&app)?;
+    match &skin {
+        Some(s) => {
+            let _ = skins::write_cache(&root, &s.png_base64);
+        }
+        None => skins::clear_cache(&root),
+    }
+    Ok(skin)
+}
+
+#[tauri::command]
+async fn save_skin(app: AppHandle, state: State<'_, AppState>, png_base64: String) -> CmdResult<Option<skins::Skin>> {
+    let bytes = skins::decode_base64(&png_base64)?;
+    skins::validate_png(&bytes)?;
+    let session = session_or_renew(&state).await.map_err(err_msg)?;
+    let saved = match skins::save(&state.http, &session, &png_base64).await {
+        Err(ApiError::Unauthorized(_)) => {
+            let s = renew(&state).await.map_err(err_msg)?;
+            skins::save(&state.http, &s, &png_base64).await
+        }
+        other => other,
+    }
+    .map_err(err_msg)?;
+    skins::write_cache(&data_root(&app)?, &png_base64)?;
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn delete_skin(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let session = session_or_renew(&state).await.map_err(err_msg)?;
+    match skins::delete(&state.http, &session).await {
+        Err(ApiError::Unauthorized(_)) => {
+            let s = renew(&state).await.map_err(err_msg)?;
+            skins::delete(&state.http, &s).await
+        }
+        other => other,
+    }
+    .map_err(err_msg)?;
+    skins::clear_cache(&data_root(&app)?);
+    Ok(())
+}
+
+/// Guarda una copia de la skin en la carpeta Descargas del usuario.
+#[tauri::command]
+fn export_skin(app: AppHandle, png_base64: String, file_name: String) -> CmdResult<String> {
+    let bytes = skins::decode_base64(&png_base64)?;
+    skins::validate_png(&bytes)?;
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .map_err(|e| format!("No se encontró la carpeta Descargas: {e}"))?;
+    let path = skins::export_path(&dir, &file_name);
+    std::fs::write(&path, &bytes).map_err(|e| format!("No se pudo guardar la skin: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn open_game_folder(app: AppHandle) -> CmdResult<()> {
     let dir = games::games_dir(&data_root(&app)?);
@@ -506,6 +593,10 @@ pub fn run() {
             game_running,
             process_pending_reports,
             send_crash_comment,
+            get_skin,
+            save_skin,
+            delete_skin,
+            export_skin,
             open_game_folder,
             open_website,
             check_launcher_update,
